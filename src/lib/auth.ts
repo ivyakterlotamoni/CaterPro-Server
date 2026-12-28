@@ -32,5 +32,15 @@ export const auth = betterAuth({
     },
   },
 
-  plugins: [jwt()],
+  plugins: [
+  jwt({
+    jwt: {
+      definePayload: ({ user }) => ({
+        sub: user.id,
+        email: user.email,
+        role: user.role,
+      }),
+    },
+  }),
+],
 });
