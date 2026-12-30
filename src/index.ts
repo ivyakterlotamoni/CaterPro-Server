@@ -6,6 +6,7 @@ import cors from "cors";
 import { toNodeHandler } from "better-auth/node";
 import { connectDB } from "./config/db.js";
 import adminRoutes from "./routes/adminRoutes.js";
+import packageRoutes from "./routes/packageRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -32,6 +33,7 @@ const startServer = async () => {
     // JSON middleware for other API routes
     app.use(express.json());
     app.use("/api/admin", adminRoutes);
+    app.use("/api/packages", packageRoutes);
 
     app.get("/", (_req, res) => {
       res.status(200).json({
