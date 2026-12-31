@@ -184,6 +184,7 @@ router.get(
 );
 
 // MANAGER: Accept or Reject booking
+// MANAGER: Update booking status
 router.patch(
   "/:id/status",
   verifyToken,
@@ -201,10 +202,48 @@ router.patch(
         return;
       }
 
-      if (!["Confirmed", "Rejected"].includes(status)) {
+      const allowedStatuses = [
+        "Confirmed",
+        "Rejected",
+        "Preparation",
+        "In Progress",
+        "Completed",
+      ];
+
+      if (typeof status !== "string" || !allowedStatuses.includes(status)) {
         res.status(400).json({
           success: false,
-          message: "Status must be Confirmed or Rejected",
+          message: "Invalid booking status",
+        });
+        return;
+      }
+
+      const booking = await bookings().findOne({
+        _id: new ObjectId(id),
+        managerId: req.user!.id,
+      });
+
+      if (!booking) {
+        res.status(404).json({
+          success: false,
+          message: "Booking not found or not assigned to you",
+        });
+        return;
+      }
+
+      const allowedTransitions: Record<string, string[]> = {
+        Pending: ["Confirmed", "Rejected"],
+        Confirmed: ["Preparation"],
+        Preparation: ["In Progress"],
+        "In Progress": ["Completed"],
+      };
+
+      const currentStatus = booking.bookingStatus;
+
+      if (!allowedTransitions[currentStatus]?.includes(status)) {
+        res.status(400).json({
+          success: false,
+          message: `Cannot change booking status from ${currentStatus} to ${status}`,
         });
         return;
       }
@@ -213,7 +252,7 @@ router.patch(
         {
           _id: new ObjectId(id),
           managerId: req.user!.id,
-          bookingStatus: "Pending",
+          bookingStatus: currentStatus,
         },
         {
           $set: {
@@ -223,19 +262,21 @@ router.patch(
         }
       );
 
-      if (result.matchedCount === 0) {
-        res.status(404).json({
+      if (result.modifiedCount === 0) {
+        res.status(409).json({
           success: false,
-          message: "Pending booking not found or not assigned to you",
+          message: "Booking status was changed. Please refresh and try again.",
         });
         return;
       }
 
       res.status(200).json({
         success: true,
-        message: `Booking ${status.toLowerCase()} successfully`,
+        message: `Booking status updated to ${status} successfully`,
       });
-    } catch {
+    } catch (error) {
+      console.error("Booking status update error:", error);
+
       res.status(500).json({
         success: false,
         message: "Failed to update booking status",
