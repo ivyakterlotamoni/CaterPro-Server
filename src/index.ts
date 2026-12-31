@@ -7,6 +7,7 @@ import { toNodeHandler } from "better-auth/node";
 import { connectDB } from "./config/db.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import packageRoutes from "./routes/packageRoutes.js";
+import bookingRoutes from "./routes/bookingRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -34,6 +35,9 @@ const startServer = async () => {
     app.use(express.json());
     app.use("/api/admin", adminRoutes);
     app.use("/api/packages", packageRoutes);
+app.use("/api/bookings", bookingRoutes);
+
+    
 
     app.get("/", (_req, res) => {
       res.status(200).json({
