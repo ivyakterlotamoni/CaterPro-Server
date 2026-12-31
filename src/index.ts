@@ -21,12 +21,19 @@ app.use(
   })
 );
 
+// Health check - does not wait for MongoDB
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "CaterPro server is healthy",
+  });
+});
+
 const initializeServer = async () => {
   await connectDB();
 
   const { auth } = await import("./lib/auth.js");
 
-  // BetterAuth must be registered before express.json()
   app.all("/api/auth/*", toNodeHandler(auth));
 
   app.use(express.json());
@@ -42,25 +49,16 @@ const initializeServer = async () => {
       message: "CaterPro API is running!",
     });
   });
-
-  app.get("/api/health", (_req, res) => {
-    res.status(200).json({
-      success: true,
-      message: "CaterPro server is healthy",
-    });
-  });
 };
 
 const serverReady = initializeServer();
 
-// Wait for database and routes before handling requests
 app.use(async (_req, res, next) => {
   try {
     await serverReady;
     next();
   } catch (error) {
     console.error("Server initialization failed:", error);
-
     res.status(500).json({
       success: false,
       message: "Server initialization failed",
@@ -68,7 +66,6 @@ app.use(async (_req, res, next) => {
   }
 });
 
-// Run locally; Vercel handles requests itself
 if (!process.env.VERCEL) {
   serverReady
     .then(() => {
