@@ -16,6 +16,13 @@ export const auth = betterAuth({
     process.env.CLIENT_URL || "http://localhost:3000",
   ],
 
+  advanced: {
+    defaultCookieAttributes: {
+      sameSite: "none",
+      secure: true,
+    },
+  },
+
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
@@ -33,14 +40,14 @@ export const auth = betterAuth({
   },
 
   plugins: [
-  jwt({
-    jwt: {
-      definePayload: ({ user }) => ({
-        sub: user.id,
-        email: user.email,
-        role: user.role,
-      }),
-    },
-  }),
-],
+    jwt({
+      jwt: {
+        definePayload: ({ user }) => ({
+          sub: user.id,
+          email: user.email,
+          role: user.role,
+        }),
+      },
+    }),
+  ],
 });
