@@ -16,7 +16,9 @@ const PORT = process.env.PORT || 5000;
 
 const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, "");
 
-const configuredOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
+const configuredOrigins = (
+  process.env.CLIENT_URL || "https://cater-pro-client-kappa.vercel.app"
+)
   .split(",")
   .map(normalizeOrigin)
   .filter(Boolean);
