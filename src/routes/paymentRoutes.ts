@@ -6,6 +6,7 @@ import { getDB } from "../config/db.js";
 import {
   verifyToken,
   customerOnly,
+  managerOnly,
   type AuthenticatedRequest,
 } from "../middleware/authMiddleware.js";
 
@@ -130,7 +131,7 @@ router.post(
         {
           _id: new ObjectId(bookingId),
           customerId: req.user!.id,
-          paymentStatus: "Unpaid",
+          paymentStatus: { $in: ["Pending", "Unpaid"] },
           bookingStatus: "Completed",
           $or: [
             { paymentIntentId: { $exists: false } },
@@ -268,7 +269,7 @@ router.post(
           customerId: req.user!.id,
           paymentIntentId,
           bookingStatus: "Completed",
-          paymentStatus: "Unpaid",
+          paymentStatus: { $in: ["Pending", "Unpaid"] },
         },
         {
           $set: {
@@ -341,6 +342,159 @@ router.get(
       res.status(500).json({
         success: false,
         message: "Failed to fetch payment history",
+      });
+    }
+  }
+);
+
+// MANAGER: Get verified payments & revenue for own bookings only
+router.get(
+  "/manager",
+  verifyToken,
+  managerOnly,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const managerBookings = await bookings()
+        .find({ managerId: req.user!.id })
+        .project({
+          _id: 1,
+          packageName: 1,
+          eventDate: 1,
+          customerId: 1,
+          bookingStatus: 1,
+          paymentStatus: 1,
+          paidAt: 1,
+        })
+        .toArray();
+
+      if (managerBookings.length === 0) {
+        res.status(200).json({
+          success: true,
+          totalRevenue: 0,
+          totalTransactions: 0,
+          data: [],
+        });
+        return;
+      }
+
+      const bookingIds = managerBookings.map((b) => b._id);
+      const bookingMap = new Map(
+        managerBookings.map((b) => [String(b._id), b])
+      );
+
+      const verifiedPayments = await payments()
+        .find({
+          bookingId: { $in: bookingIds },
+          paymentStatus: "Paid",
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      const uniqueCustomerIds = Array.from(
+        new Set(
+          verifiedPayments
+            .map((p) => p.customerId)
+            .filter((id): id is string => typeof id === "string" && id.length > 0)
+        )
+      );
+
+      const customerMap = new Map<
+        string,
+        { name: string; email: string | null }
+      >();
+
+      if (uniqueCustomerIds.length > 0) {
+        const objectIds = uniqueCustomerIds
+          .filter((id) => ObjectId.isValid(id))
+          .map((id) => new ObjectId(id));
+
+        const usersCollection = getDB().collection<{
+          _id: ObjectId | string;
+          id?: string;
+          name?: string;
+          email?: string;
+        }>("user");
+
+        const userFilters: Record<string, unknown>[] = [
+          { id: { $in: uniqueCustomerIds } },
+        ];
+        if (objectIds.length > 0) {
+          userFilters.unshift({ _id: { $in: objectIds } });
+        }
+
+        const userDocs = await usersCollection
+          .find(
+            { $or: userFilters },
+            { projection: { _id: 1, id: 1, name: 1, email: 1 } }
+          )
+          .toArray();
+
+        for (const doc of userDocs) {
+          const info = {
+            name:
+              typeof doc.name === "string" && doc.name.trim()
+                ? doc.name.trim()
+                : "Customer",
+            email:
+              typeof doc.email === "string" && doc.email.trim()
+                ? doc.email.trim()
+                : null,
+          };
+          if (doc._id) customerMap.set(String(doc._id), info);
+          if (typeof doc.id === "string" && doc.id) {
+            customerMap.set(doc.id, info);
+          }
+        }
+      }
+
+      let totalRevenue = 0;
+
+      const data = verifiedPayments.map((payment) => {
+        const numericAmount =
+          typeof payment.amount === "number" && Number.isFinite(payment.amount)
+            ? payment.amount
+            : 0;
+        totalRevenue += numericAmount;
+
+        const booking = bookingMap.get(String(payment.bookingId));
+
+        return {
+          _id: payment._id,
+          bookingId: payment.bookingId,
+          packageName:
+            typeof booking?.packageName === "string"
+              ? booking.packageName
+              : "Catering Package",
+          eventDate: booking?.eventDate ?? null,
+          amount: numericAmount,
+          currency:
+            typeof payment.currency === "string" ? payment.currency : "BDT",
+          paymentIntentId:
+            typeof payment.paymentIntentId === "string"
+              ? payment.paymentIntentId
+              : "",
+          paymentStatus: "Paid",
+          paidAt: booking?.paidAt ?? payment.createdAt ?? null,
+          createdAt: payment.createdAt ?? null,
+          customer:
+            typeof payment.customerId === "string"
+              ? customerMap.get(payment.customerId) ?? null
+              : null,
+        };
+      });
+
+      res.status(200).json({
+        success: true,
+        totalRevenue,
+        totalTransactions: data.length,
+        data,
+      });
+    } catch (error) {
+      console.error("Manager payments error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch manager payment records",
       });
     }
   }

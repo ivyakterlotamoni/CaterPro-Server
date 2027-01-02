@@ -10,11 +10,14 @@ import {
 const router = Router();
 const collection = () => getDB().collection("packages");
 
-// GET: সব Active Packages (Public)
+// GET: সব Active ও Approved Packages (Public)
 router.get("/", async (_req, res) => {
   try {
     const packages = await collection()
-      .find({ isActive: true })
+      .find({
+        isActive: true,
+        approvalStatus: { $nin: ["Pending", "Rejected"] },
+      })
       .sort({ createdAt: -1 })
       .toArray();
 
@@ -64,6 +67,7 @@ router.get("/:id", async (req, res) => {
     const packageData = await collection().findOne({
       _id: new ObjectId(id),
       isActive: true,
+      approvalStatus: { $nin: ["Pending", "Rejected"] },
     });
 
     if (!packageData) {
@@ -71,7 +75,56 @@ router.get("/:id", async (req, res) => {
       return;
     }
 
-    res.status(200).json({ success: true, data: packageData });
+    let manager: {
+      name: string;
+      email: string | null;
+      image: string | null;
+    } | null = null;
+
+    if (typeof packageData.managerId === "string" && packageData.managerId) {
+      const users = getDB().collection<{
+        _id: ObjectId | string;
+        id?: string;
+        name?: string;
+        email?: string;
+        image?: string | null;
+      }>("user");
+
+      const filters: Record<string, unknown>[] = [
+        { id: packageData.managerId },
+      ];
+
+      if (ObjectId.isValid(packageData.managerId)) {
+        filters.unshift({ _id: new ObjectId(packageData.managerId) });
+      }
+
+      const managerDoc = await users.findOne(
+        { $or: filters },
+        { projection: { _id: 0, name: 1, email: 1, image: 1 } }
+      );
+
+      if (managerDoc) {
+        manager = {
+          name:
+            typeof managerDoc.name === "string" && managerDoc.name.trim()
+              ? managerDoc.name.trim()
+              : "CaterPro Manager",
+          email:
+            typeof managerDoc.email === "string" && managerDoc.email.trim()
+              ? managerDoc.email.trim()
+              : null,
+          image:
+            typeof managerDoc.image === "string" && managerDoc.image.trim()
+              ? managerDoc.image.trim()
+              : null,
+        };
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      data: { ...packageData, manager },
+    });
   } catch {
     res.status(500).json({ success: false, message: "Failed to fetch package" });
   }
@@ -95,6 +148,13 @@ router.post(
         additionalInfo,
       } = req.body;
 
+      const cleanMenuItems = Array.isArray(menuItems)
+        ? menuItems
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : [];
+
       if (
         typeof name !== "string" ||
         !name.trim() ||
@@ -105,10 +165,13 @@ router.post(
         typeof image !== "string" ||
         !image.trim() ||
         typeof pricePerPerson !== "number" ||
+        !Number.isFinite(pricePerPerson) ||
         pricePerPerson <= 0 ||
         typeof minGuests !== "number" ||
+        !Number.isInteger(minGuests) ||
         minGuests < 1 ||
-        !Array.isArray(menuItems)
+        !Array.isArray(menuItems) ||
+        cleanMenuItems.length === 0
       ) {
         res.status(400).json({
           success: false,
@@ -124,11 +187,12 @@ router.post(
         image: image.trim(),
         pricePerPerson,
         minGuests,
-        menuItems,
+        menuItems: cleanMenuItems,
         additionalInfo:
-          typeof additionalInfo === "string" ? additionalInfo : "",
+          typeof additionalInfo === "string" ? additionalInfo.trim() : "",
         managerId: req.user!.id,
         isActive: true,
+        approvalStatus: "Pending",
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -184,12 +248,63 @@ router.patch(
         return;
       }
 
+      const requiredStringFields = ["name", "description", "category", "image"];
+      for (const field of requiredStringFields) {
+        if (field in updates) {
+          const val = updates[field];
+          if (typeof val !== "string" || !val.trim()) {
+            res.status(400).json({
+              success: false,
+              message: `Please provide a valid ${field}`,
+            });
+            return;
+          }
+          updates[field] = val.trim();
+        }
+      }
+
+      if ("additionalInfo" in updates) {
+        if (typeof updates.additionalInfo !== "string") {
+          res.status(400).json({
+            success: false,
+            message: "Invalid additionalInfo value",
+          });
+          return;
+        }
+        updates.additionalInfo = updates.additionalInfo.trim();
+      }
+
+      if ("menuItems" in updates) {
+        if (!Array.isArray(updates.menuItems)) {
+          res.status(400).json({
+            success: false,
+            message: "Menu items must be a list",
+          });
+          return;
+        }
+        const cleaned = updates.menuItems
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        if (cleaned.length === 0) {
+          res.status(400).json({
+            success: false,
+            message: "Please provide at least one valid menu item",
+          });
+          return;
+        }
+        updates.menuItems = cleaned;
+      }
+
       if (
         ("pricePerPerson" in updates &&
-          (typeof updates.pricePerPerson !== "number" || updates.pricePerPerson <= 0)) ||
+          (typeof updates.pricePerPerson !== "number" ||
+            !Number.isFinite(updates.pricePerPerson) ||
+            updates.pricePerPerson <= 0)) ||
         ("minGuests" in updates &&
-          (typeof updates.minGuests !== "number" || updates.minGuests < 1)) ||
-        ("menuItems" in updates && !Array.isArray(updates.menuItems))
+          (typeof updates.minGuests !== "number" ||
+            !Number.isInteger(updates.minGuests) ||
+            updates.minGuests < 1))
       ) {
         res.status(400).json({ success: false, message: "Invalid package information" });
         return;

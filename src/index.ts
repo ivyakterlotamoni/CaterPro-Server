@@ -10,6 +10,7 @@ import adminRoutes from "./routes/adminRoutes.js";
 import packageRoutes from "./routes/packageRoutes.js";
 import bookingRoutes from "./routes/bookingRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
+import assistantRoutes from "./routes/assistantRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -42,6 +43,7 @@ const initializeServer = async () => {
   app.use("/api/packages", packageRoutes);
   app.use("/api/payments", paymentRoutes);
   app.use("/api/bookings", bookingRoutes);
+  app.use("/api/assistant", assistantRoutes);
 
   app.get("/", (_req, res) => {
     res.status(200).json({

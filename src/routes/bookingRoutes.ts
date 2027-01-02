@@ -22,19 +22,35 @@ router.post(
     try {
       const {
         packageId,
+        eventType,
         eventDate,
         eventLocation,
         guestCount,
+        contactNumber,
         specialRequirements,
       } = req.body;
+
+      const phoneDigits =
+        typeof contactNumber === "string"
+          ? contactNumber.replace(/\D/g, "")
+          : "";
 
       if (
         typeof packageId !== "string" ||
         !ObjectId.isValid(packageId) ||
+        typeof eventType !== "string" ||
+        !eventType.trim() ||
+        eventType.trim().length > 100 ||
         typeof eventDate !== "string" ||
         !eventDate ||
         typeof eventLocation !== "string" ||
         !eventLocation.trim() ||
+        eventLocation.trim().length > 300 ||
+        typeof contactNumber !== "string" ||
+        !contactNumber.trim() ||
+        !/^[+\d\s()-]+$/.test(contactNumber.trim()) ||
+        phoneDigits.length < 7 ||
+        phoneDigits.length > 20 ||
         typeof guestCount !== "number" ||
         !Number.isInteger(guestCount) ||
         guestCount < 1
@@ -59,6 +75,7 @@ router.post(
       const packageData = await packages().findOne({
         _id: new ObjectId(packageId),
         isActive: true,
+        approvalStatus: { $nin: ["Pending", "Rejected"] },
       });
 
       if (!packageData) {
@@ -96,17 +113,19 @@ router.post(
         packageImage: packageData.image,
         managerId: packageData.managerId,
         customerId: req.user!.id,
+        eventType: eventType.trim(),
         eventDate: date,
         eventLocation: eventLocation.trim(),
         guestCount,
+        contactNumber: contactNumber.trim(),
         pricePerPerson: packageData.pricePerPerson,
         totalAmount,
         specialRequirements:
           typeof specialRequirements === "string"
-            ? specialRequirements
+            ? specialRequirements.trim().slice(0, 1000)
             : "",
         bookingStatus: "Pending",
-        paymentStatus: "Unpaid",
+        paymentStatus: "Pending",
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -157,6 +176,87 @@ router.get(
   }
 );
 
+// CUSTOMER: Cancel own Pending booking
+router.patch(
+  "/:id/cancel",
+  verifyToken,
+  customerOnly,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!id || !ObjectId.isValid(id)) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid booking ID",
+        });
+        return;
+      }
+
+      const booking = await bookings().findOne({
+        _id: new ObjectId(id),
+        customerId: req.user!.id,
+      });
+
+      if (!booking) {
+        res.status(404).json({
+          success: false,
+          message: "Booking not found",
+        });
+        return;
+      }
+
+      if (booking.bookingStatus !== "Pending") {
+        res.status(400).json({
+          success: false,
+          message: "Only pending bookings can be cancelled",
+        });
+        return;
+      }
+
+      const now = new Date();
+      const result = await bookings().updateOne(
+        {
+          _id: new ObjectId(id),
+          customerId: req.user!.id,
+          bookingStatus: "Pending",
+        },
+        {
+          $set: {
+            bookingStatus: "Cancelled",
+            cancelledAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+
+      if (result.modifiedCount === 0) {
+        res.status(409).json({
+          success: false,
+          message: "Booking status has changed. Please refresh and try again.",
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Booking cancelled successfully",
+        data: {
+          _id: id,
+          bookingStatus: "Cancelled",
+          cancelledAt: now,
+        },
+      });
+    } catch (error) {
+      console.error("Booking cancellation error:", error);
+      res.status(500).json({
+        success: false,
+        message: "Failed to cancel booking",
+      });
+    }
+  }
+);
+
 // MANAGER: Get bookings assigned to manager
 router.get(
   "/manager",
@@ -169,10 +269,77 @@ router.get(
         .sort({ createdAt: -1 })
         .toArray();
 
+      const uniqueCustomerIds = Array.from(
+        new Set(
+          data
+            .map((item) => item.customerId)
+            .filter((id): id is string => typeof id === "string" && id.length > 0)
+        )
+      );
+
+      const customerMap = new Map<
+        string,
+        { name: string; email: string | null }
+      >();
+
+      if (uniqueCustomerIds.length > 0) {
+        const objectIds = uniqueCustomerIds
+          .filter((id) => ObjectId.isValid(id))
+          .map((id) => new ObjectId(id));
+
+        const usersCollection = getDB().collection<{
+          _id: ObjectId | string;
+          id?: string;
+          name?: string;
+          email?: string;
+        }>("user");
+
+        const userFilters: Record<string, unknown>[] = [
+          { id: { $in: uniqueCustomerIds } },
+        ];
+        if (objectIds.length > 0) {
+          userFilters.unshift({ _id: { $in: objectIds } });
+        }
+
+        const userDocs = await usersCollection
+          .find(
+            { $or: userFilters },
+            { projection: { _id: 1, id: 1, name: 1, email: 1 } }
+          )
+          .toArray();
+
+        for (const doc of userDocs) {
+          const safeInfo = {
+            name:
+              typeof doc.name === "string" && doc.name.trim()
+                ? doc.name.trim()
+                : "Customer",
+            email:
+              typeof doc.email === "string" && doc.email.trim()
+                ? doc.email.trim()
+                : null,
+          };
+          if (doc._id) {
+            customerMap.set(String(doc._id), safeInfo);
+          }
+          if (typeof doc.id === "string" && doc.id) {
+            customerMap.set(doc.id, safeInfo);
+          }
+        }
+      }
+
+      const enriched = data.map((item) => ({
+        ...item,
+        customer:
+          typeof item.customerId === "string"
+            ? customerMap.get(item.customerId) ?? null
+            : null,
+      }));
+
       res.status(200).json({
         success: true,
-        total: data.length,
-        data,
+        total: enriched.length,
+        data: enriched,
       });
     } catch {
       res.status(500).json({
