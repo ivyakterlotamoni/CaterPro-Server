@@ -3,9 +3,15 @@ import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { jwt } from "better-auth/plugins";
 import { getDB } from "../config/db.js";
 
-const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, "");
+const normalizeOrigin = (value: string) =>
+  value
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\/+$/, "");
 
-const baseURL = process.env.BETTER_AUTH_URL;
+const baseURL = process.env.BETTER_AUTH_URL
+  ? normalizeOrigin(process.env.BETTER_AUTH_URL)
+  : undefined;
 const secret = process.env.BETTER_AUTH_SECRET;
 
 if (!baseURL) {
@@ -16,7 +22,12 @@ if (!secret) {
   throw new Error("BETTER_AUTH_SECRET is missing in environment variables");
 }
 
-const trustedOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
+const trustedOrigins = (
+  process.env.CLIENT_URL ||
+  (process.env.NODE_ENV === "production"
+    ? "https://cater-pro-client-kappa.vercel.app"
+    : "http://localhost:3000")
+)
   .split(",")
   .map(normalizeOrigin)
   .filter(Boolean);

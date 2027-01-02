@@ -14,7 +14,11 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, "");
+const normalizeOrigin = (value: string) =>
+  value
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\/+$/, "");
 
 const configuredOrigins = (
   process.env.CLIENT_URL || "https://cater-pro-client-kappa.vercel.app"
@@ -52,7 +56,8 @@ const corsOptions: cors.CorsOptions = {
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+  maxAge: 86400,
   optionsSuccessStatus: 204,
 };
 
@@ -109,27 +114,16 @@ const initializeServer = async () => {
   return serverReady;
 };
 
-const ensureServerReady = initializeServer();
-
 app.use(async (_req, res, next) => {
   try {
-    await ensureServerReady;
+    await initializeServer();
     next();
   } catch (error) {
     console.error("Server initialization failed:", error);
-
-    // Retry initialization on subsequent requests.
-    try {
-      await initializeServer();
-      next();
-      return;
-    } catch (retryError) {
-      console.error("Server retry initialization failed:", retryError);
-      res.status(500).json({
-        success: false,
-        message: "Server initialization failed",
-      });
-    }
+    res.status(500).json({
+      success: false,
+      message: "Server initialization failed",
+    });
   }
 });
 
