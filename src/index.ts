@@ -23,14 +23,16 @@ const configuredOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
 
 const corsOptions: cors.CorsOptions = {
   origin: (origin, callback) => {
-    // Allow non-browser clients (no Origin header) and same-origin requests.
+    // Allow non-browser clients (no Origin header) and same-origin/server-to-server requests.
     if (!origin) {
       callback(null, true);
       return;
     }
 
     const normalized = normalizeOrigin(origin);
-    if (configuredOrigins.includes(normalized)) {
+    const isAllowed = configuredOrigins.includes(normalized);
+
+    if (isAllowed) {
       callback(null, true);
       return;
     }
@@ -47,8 +49,12 @@ const corsOptions: cors.CorsOptions = {
     callback(null, false);
   },
   credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  optionsSuccessStatus: 204,
 };
 
+// CORS must run before auth handlers and all API routes (including preflight).
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 
